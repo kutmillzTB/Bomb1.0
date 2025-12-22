@@ -2978,104 +2978,81 @@ function setSymbol(newSymbol){
 
 /* =========================================================
    INIT
-================================================// KutMilzAi Lock Overlay wiring
-    // =========================
-    window.__kmUnlocked = false;
+================================================// KutMilzAi Lock Overlay wiring (UI-only, safe)
+// =========================
+(function(){
+  window.__kmUnlocked = false;
+  const KM_KEY = "km_lock_remember_v1";
 
-    const overlay  = $("km-lock-overlay");
-    const tIn      = $("km-pass-token");
-    const pIn      = $("km-pass-pw");
-    const remember = $("km-remember");
-    const btn      = $("km-unlock-btn");
-    const err      = $("km-lock-error");
-    const showBtn  = $("km-pass-show");
+  const get = (id) => document.getElementById(id);
 
-    const KEY = "km_lock_ok";
-
-    function isRemembered(){
-      try{
-        return localStorage.getItem(KEY) === "1" || sessionStorage.getItem(KEY) === "1";
-      }catch(_){
-        return false;
-      }
-    }
-
-    function rememberOk(persist){
-      try{
-        if (persist){
-          localStorage.setItem(KEY, "1");
-          sessionStorage.removeItem(KEY);
-        } else {
-          sessionStorage.setItem(KEY, "1");
-          localStorage.removeItem(KEY);
-        }
-      }catch(_){}
-    }
-
-    function clearRemember(){
-      try{
-        localStorage.removeItem(KEY);
-        sessionStorage.removeItem(KEY);
-      }catch(_){}
-    }
-
-    function setLocked(locked){
-      if (locked){
-        document.body.classList.add("km-locked");
-        if (overlay) overlay.style.display = "flex";
-        window.__kmUnlocked = false;
-      } else {
-        document.body.classList.remove("km-locked");
-        if (overlay) overlay.style.display = "none";
-        window.__kmUnlocked = true;
-      }
-    }
-
-    function showError(){
-      if (err) err.classList.remove("hidden");
-      try{ navigator.vibrate?.(80); }catch(_){}
-    }
-    function clearError(){
-      if (err) err.classList.add("hidden");
-    }
-
-    function attemptUnlock(){
-      const tokenVal = (tIn?.value || "").trim();
-      const passVal  = (pIn?.value || "").trim();
-
-      if (tokenVal === KM_LOCK_TOKEN && passVal === KM_LOCK_PASSWORD){
-        clearError();
-        rememberOk(!!remember?.checked);
-        setLocked(false);
-        // keep inputs blank after success (no credential display)
-        if (tIn) tIn.value = "";
-        if (pIn) pIn.value = "";
-        logLine("Lock screen unlocked.");
-      } else {
-        showError();
-        logLine("Access declined: lock screen credentials incorrect.");
-      }
-    }
-
-    // Do NOT prefill credentials (manual entry always)
-    if (tIn) tIn.value = "";
-    if (pIn) pIn.value = "";
-
-    // Restore remembered unlock
-    if (isRemembered()){
-      setLocked(false);
+  function setLocked(locked){
+    const overlay = get("km-lock-overlay");
+    if (locked){
+      document.body.classList.add("km-locked");
+      if (overlay) overlay.style.display = "flex";
+      window.__kmUnlocked = false;
     } else {
-      setLocked(true);
+      document.body.classList.remove("km-locked");
+      if (overlay) overlay.style.display = "none";
+      window.__kmUnlocked = true;
     }
+  }
+
+  function hideError(){
+    const err = get("km-lock-error");
+    if (err) err.classList.add("hidden");
+  }
+  function showError(){
+    const err = get("km-lock-error");
+    if (err) err.classList.remove("hidden");
+    try { navigator.vibrate?.(60); } catch(_){}
+  }
+
+  function loadRemembered(){
+    try{
+      const raw = localStorage.getItem(KM_KEY);
+      if (!raw) return null;
+      const obj = JSON.parse(raw);
+      if (obj && obj.remember === true && typeof obj.token === "string" && typeof obj.pw === "string"){
+        return obj;
+      }
+    }catch(_){}
+    return null;
+  }
+
+  function saveRemembered(token, pw, remember){
+    try{
+      if (remember){
+        localStorage.setItem(KM_KEY, JSON.stringify({ remember:true, token:String(token||""), pw:String(pw||"") }));
+      } else {
+        localStorage.removeItem(KM_KEY);
+      }
+    }catch(_){}
+  }
+
+  function validate(token, pw){
+    const expectedToken = (typeof KM_LOCK_TOKEN !== "undefined") ? String(KM_LOCK_TOKEN) : "";
+    const expectedPw    = (typeof KM_LOCK_PASSWORD !== "undefined") ? String(KM_LOCK_PASSWORD) : "";
+    return (String(token||"") === expectedToken) && (String(pw||"") === expectedPw);
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    const overlay  = get("km-lock-overlay");
+    const tIn      = get("km-pass-token");
+    const pIn      = get("km-pass-pw");
+    const remember = get("km-remember");
+    const btn      = get("km-unlock-btn");
+    const showBtn  = get("km-pass-show");
 
     // Prevent dismiss by clicking outside
     if (overlay){
       overlay.addEventListener("click", (e) => {
         if (e.target === overlay) e.preventDefault();
-      }, { passive: false });
+      }, { passive:false });
     }
 
-    // Toggle show/hide password
+    // Show / Hide password
     if (showBtn && pIn){
       showBtn.addEventListener("click", () => {
         const isPw = pIn.type === "password";
@@ -3084,7 +3061,46 @@ function setSymbol(newSymbol){
       });
     }
 
-    if (btn) btn.addEventListener("click", attemptUnlock);
+    // Restore remembered credentials ONLY if user previously ticked Remember me
+    const remembered = loadRemembered();
+    if (remembered){
+      if (remember) remember.checked = true;
+      if (tIn) tIn.value = remembered.token || "";
+      if (pIn) pIn.value = remembered.pw || "";
+    } else {
+      if (tIn) tIn.value = "";
+      if (pIn) pIn.value = "";
+      if (remember) remember.checked = false;
+    }
+
+    // If remembered creds are correct, auto-unlock
+    if (remembered && validate(remembered.token, remembered.pw)){
+      setLocked(false);
+    } else {
+      setLocked(true);
+    }
+    hideError();
+
+    function attemptUnlock(){
+      hideError();
+      const token = (tIn?.value || "").trim();
+      const pw    = (pIn?.value || "").trim();
+      if (validate(token, pw)){
+        saveRemembered(token, pw, !!remember?.checked);
+        setLocked(false);
+      } else {
+        // If remember is unchecked, ensure nothing stays saved
+        saveRemembered("", "", false);
+        setLocked(true);
+        showError();
+      }
+    }
+
+    // Unlock button
+    if (btn){
+      btn.addEventListener("click", attemptUnlock);
+      btn.addEventListener("touchend", (e) => { e.preventDefault(); attemptUnlock(); }, { passive:false });
+    }
 
     // Enter key unlock
     [tIn, pIn].forEach(el => {
@@ -3095,59 +3111,21 @@ function setSymbol(newSymbol){
           attemptUnlock();
         }
       });
+      el.addEventListener("input", hideError);
     });
 
-    // If user unticks Remember me while locked, don't persist (next unlock will be session-only)
+    // When user unticks remember, immediately clear stored creds
     if (remember){
       remember.addEventListener("change", () => {
-        // no-op; state applied at unlock time
+        if (!remember.checked) saveRemembered("", "", false);
       });
     }
-
-    // Optional: clear remembered unlock if you ever want (dev console)
-    window.__kmClearRemember = clearRemember;
-
-mbered -> skip
-    if (isRemembered()){
-      setLocked(false);
-    } else {
-      setLocked(true);
-    }
-
-    // =========================
-    // Continue normal app init
-    // =========================
-    initChart();
-
-    loadDefaults(appState.mode);
-    setSettingsLock(true);
-    // Session limits init
-    if (dom.sessLimitEnabled){
-      dom.sessLimitEnabled.checked = !!appState.sessLimitsEnabled;
-    }
-    if (dom.sessLimitReset){
-      dom.sessLimitReset.addEventListener("click", () => {
-        resetSessionLimits();
-        logLine("Session limits counters reset.");
-      });
-    }
-    renderSessionLimitsUI();
+  });
+})();
 
 
-
-    // AI Guard toggle (safety-only)
-    if (dom.aiGuardToggle){
-      dom.aiGuardToggle.checked = !!aiLayer.enabled;
-      dom.aiGuardToggle.addEventListener("change", (e) => {
-        aiLayer.enabled = !!e.target.checked;
-        aiLayer.lastBlockReason = aiLayer.enabled ? "None" : "AI Guard OFF";
-        logLine("[AI] Guard " + (aiLayer.enabled ? "ENABLED" : "DISABLED"));
-        updateAIGuardUI();
-      });
-    }
-    updateAIGuardUI();
-
-    if (appState.token && dom.apiToken){
+    // ======= existing init continues =======
+    dom.apiToken){
       dom.apiToken.value = appState.token;
       if (dom.editHint) dom.editHint.textContent = "Token loaded and saved. Type password then click START BOT to connect.";
     }
